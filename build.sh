@@ -80,7 +80,10 @@ if [ "$VARIANT" = test ]; then
   fi
   ( cd $IMG && sha256sum Image Image.gz-dtb $DTB.dtb config initramfs.cpio > SHA256SUMS )
   sz=$(( $(stat -c %s $IMG/Image.gz-dtb) + $(stat -c %s $IMG/initramfs.cpio) ))
-  [ $sz -le 67108864 ] || { echo "boot payload $sz > 64 MB"; exit 1; }
+  rd=$(stat -c %s $IMG/initramfs.cpio)
+  # LK puts the ramdisk at 0x13600000; >= 38.7 MB crashed the device (ramdump), 37.5 MB is proven
+  [ $rd -le 37000000 ] || { echo "ramdisk $rd > 37 MB (LK load area)"; exit 1; }
+  [ $sz -le 50000000 ] || { echo "boot payload $sz > 50 MB"; exit 1; }
 else
   ( cd $IMG && sha256sum Image Image.gz-dtb $DTB.dtb config > SHA256SUMS )
 fi
