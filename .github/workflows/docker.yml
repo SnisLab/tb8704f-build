@@ -31,3 +31,11 @@ jobs:
           tags: |
             ghcr.io/snislab/tb8704f-build:24.04
             ghcr.io/snislab/tb8704f-build:latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: docker/aosp
+          file: docker/aosp/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/snislab/tb8704f-aosp:24.04
+            ghcr.io/snislab/tb8704f-aosp:latest
