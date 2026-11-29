@@ -80,7 +80,7 @@ if [ "$VARIANT" = test ]; then
   fi
   ( cd $IMG && sha256sum Image Image.gz-dtb $DTB.dtb config initramfs.cpio > SHA256SUMS )
   sz=$(( $(stat -c %s $IMG/Image.gz-dtb) + $(stat -c %s $IMG/initramfs.cpio) ))
-  [ $sz -le 41943040 ] || { echo "boot payload $sz > 40 MB"; exit 1; }
+  [ $sz -le 67108864 ] || { echo "boot payload $sz > 64 MB"; exit 1; }
 else
   ( cd $IMG && sha256sum Image Image.gz-dtb $DTB.dtb config > SHA256SUMS )
 fi

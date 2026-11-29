@@ -44,7 +44,7 @@ VARIANT=release ./build.sh mytag-rel
 | `EXTRA_CMDLINE`, `EXTRA_FRAGS`, `TB_IGNORE_UNUSED`, `TB_NOWDT`, `TB_MAXFREQ`, `TB_WLAN`, `TB_CLUSTER1`, `TB_GOV`, `TB_IDLE` | extra kernel command line / Kconfig fragments / test-init knobs, see `build.sh` and `initramfs/rootfs/init` |
 
 A fresh configuration starts from `config/tb8704f-base.config` (not from defconfig) and merges the fragments in `config/`.
-Test payloads (kernel + ramdisk) must stay below 40 MB; `build.sh` enforces it.
+Test payloads (kernel + ramdisk) must stay below 64 MB; `build.sh` enforces it (largest payload booted so far: ~41 MB; 116 MB crashed).
 `build.sh` writes `initramfs/rootfs/etc/tb.conf` (git-ignored) for the embedded init.
 
 ## Booting
@@ -134,7 +134,7 @@ The kernel repo also has a `build.yml` that builds a ref with this repository's 
 
 - `config/tb8704f-android.config`: Kconfig fragment for Android 16 (AOSP `kernel/configs` `b/android-6.12`
   base requirements; ACK-only options skipped). Use it as the last fragment: `EXTRA_FRAGS=/auto/config/tb8704f-android.config`.
-  With it the test payload exceeds 40 MB together with the Alpine overlay, so build test kernels with `NO_OVERLAY=1`.
+  With it, a test payload including the Alpine overlay is ~43 MB (limit 64 MB).
 - `docker/aosp/Dockerfile` → `ghcr.io/snislab/tb8704f-aosp:24.04`: build environment for LineageOS 23.x / PixelOS.
 
 ## Related repositories

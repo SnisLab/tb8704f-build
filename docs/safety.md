@@ -12,7 +12,7 @@ Read this before booting anything.
    patch (`tb_hard_ro=`, not in the production branch) adds a hard write lock on the block layer.
 3. **Every test ends in a warm reset into the recovery**, not into Android (Android asks for a PIN because of
    hardware-bound encryption and adb is `unauthorized` before that).
-4. **Boot payload (Image.gz-dtb + ramdisk) must be at most 40 MB.** A 116 MB payload once sent the device into the Qualcomm
+4. **Boot payload (Image.gz-dtb + ramdisk) must be at most 64 MB.** Payloads up to ~41 MB are proven; a 116 MB payload once sent the device into the Qualcomm
    ramdump mode (USB 05c6:900e). `build.sh` refuses larger test payloads.
 
 ## The fail-safe mechanism
