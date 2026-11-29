@@ -135,6 +135,10 @@ The kernel repo also has a `build.yml` that builds a ref with this repository's 
 - `config/tb8704f-android.config`: Kconfig fragment for Android 16 (AOSP `kernel/configs` `b/android-6.12`
   base requirements; ACK-only options skipped). Use it as the last fragment: `EXTRA_FRAGS=/auto/config/tb8704f-android.config`.
   With it, a test payload including the Alpine overlay is ~43 MB (ramdisk 29 MB).
+- `VARIANT=android ./build.sh <tag>`: kernel for Android boot images (no embedded ramdisk, command line from the boot
+  image, configfs USB for adb; fragments `tb8704f-android.config` + `tb8704f-androidboot.config`).
+- `test/sdflash.py`: partition the 32 GB microSD and write images to it from a running test kernel over the USB shell
+  (~4 MB/s, sha256 per chunk and of the whole partition; refuses anything but an SD card of 29–33 GB on sdhc_2).
 - `docker/aosp/Dockerfile` → `ghcr.io/snislab/tb8704f-aosp:24.04`: build environment for LineageOS 23.x / PixelOS.
 
 ## Related repositories

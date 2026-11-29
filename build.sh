@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: TB_SRC=<kernel tree> [VARIANT=test|release] build.sh <tag> [mode=normal|wdtest|panictest|sdroot] [test_seconds=60]
+# Usage: TB_SRC=<kernel tree> [VARIANT=test|release|android] build.sh <tag> [mode=normal|wdtest|panictest|sdroot] [test_seconds=60]
 #
 # Environment:
 #   TB_SRC        (required) kernel source tree (checkout of SnisLab/linux_lenovo_TB8704), mounted read-only
@@ -42,6 +42,10 @@ case "$VARIANT" in
 test)
   CMDLINE="${TB_IGNORE_UNUSED:-} loglevel=8 rdinit=/init panic=-1 msm_poweroff.restart_priority=200 oops=panic qcom_pon.warm_reset=1 tb_restart_cookie=0x0860065c,0x77665502 g_serial.idVendor=0x18d1 g_serial.idProduct=0x5af0 qcom_wdt.start_at_boot=1 softdog.soft_panic=1 ${EXTRA_CMDLINE:-}"
   USE_INITRAMFS=1;;
+android)
+  # only used when the bootloader passes no command line; normally BOARD_KERNEL_CMDLINE of the boot image applies
+  CMDLINE="panic=-1 oops=panic msm_poweroff.restart_priority=200 qcom_pon.warm_reset=1 tb_restart_cookie=0x0860065c,0x77665502 qcom_wdt.start_at_boot=1 ${EXTRA_CMDLINE:-}"
+  USE_INITRAMFS=""; EXTRA_FRAGS="@REPO@/config/tb8704f-android.config @REPO@/config/tb8704f-androidboot.config ${EXTRA_FRAGS:-}";;
 release)
   CMDLINE="root=/dev/mmcblk1p1 rootwait rw ${EXTRA_CMDLINE:-}"
   USE_INITRAMFS=""; EXTRA_FRAGS="@REPO@/config/tb8704f-release.config ${EXTRA_FRAGS:-}";;
