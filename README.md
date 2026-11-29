@@ -11,13 +11,6 @@ Alpine-based tool/rootfs generators, and the host scripts to boot test kernels s
 > `fastboot boot`; nothing is flashed and the eMMC is kept read-only.
 > Proprietary firmware is not included, see [docs/firmware.md](docs/firmware.md).
 
-## Android 16 (work in progress)
-
-- `config/tb8704f-android.config`: Kconfig fragment for Android 16 (AOSP `kernel/configs` `b/android-6.12`
-  base requirements; ACK-only options skipped). Use it as the last fragment: `EXTRA_FRAGS=/auto/config/tb8704f-android.config`.
-  With it the test payload exceeds 40 MB together with the Alpine overlay, so build test kernels with `NO_OVERLAY=1`.
-- `docker/aosp/Dockerfile` → `ghcr.io/snislab/tb8704f-aosp:24.04`: build environment for LineageOS 23.x / PixelOS.
-
 ## Quick start
 
 ```sh
@@ -136,6 +129,13 @@ The kernel repo also has a `build.yml` that builds a ref with this repository's 
 3. If good: tag `tb8704f-v6.12.N-1` on the update branch and force-push it to `tb8704f/6.12.y`
    (the branch history starts at the snapshot commit `Linux 6.12.N`).
 4. Run the kernel repo's `build` workflow for the tag to publish the release files.
+
+## Android 16 (work in progress)
+
+- `config/tb8704f-android.config`: Kconfig fragment for Android 16 (AOSP `kernel/configs` `b/android-6.12`
+  base requirements; ACK-only options skipped). Use it as the last fragment: `EXTRA_FRAGS=/auto/config/tb8704f-android.config`.
+  With it the test payload exceeds 40 MB together with the Alpine overlay, so build test kernels with `NO_OVERLAY=1`.
+- `docker/aosp/Dockerfile` → `ghcr.io/snislab/tb8704f-aosp:24.04`: build environment for LineageOS 23.x / PixelOS.
 
 ## Related repositories
 
