@@ -1,0 +1,7 @@
+#!/bin/sh
+# SX9310 SAR sensor: CS1 (electrode above the display) needs gain 1 (stock tuning, t119)
+for d in /sys/bus/iio/devices/iio:device*; do
+	[ "$(cat $d/name 2>/dev/null)" = sx9310 ] || continue
+	echo 1 > $d/in_proximity1_hardwaregain 2>/dev/null
+done
+exit 0

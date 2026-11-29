@@ -1,0 +1,9 @@
+#!/bin/sh
+BB=/bin/busybox
+msg() { echo "== $*"; for t in /dev/tty1; do echo "$*" > $t 2>/dev/null; done; }
+SX=$(dirname $($BB grep -l sx9310 /sys/bus/iio/devices/*/name | $BB head -1))
+cat $SX/sampling_frequency $SX/sampling_frequency_available
+msg "SAR-TEST in 5 s: Hand an den Rand, weg, wieder hin ... (20 s)"; $BB sleep 5
+msg "SAR-TEST LAEUFT (20 s)"
+for i in $(seq 1 40); do r=""; for c in $SX/in_proximity*_raw; do r="$r $(cat $c 2>/dev/null)"; done; echo "t=$((i/2)).$((i%2*5)):$r"; $BB sleep 0.5; done
+msg "SAR-TEST ENDE"

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Start ADSP (audio, sensors) and WCNSS (WLAN/BT) once /lib/firmware is available.
+# Built-in drivers probe before the rootfs is mounted, so they cannot load firmware by themselves.
+for r in /sys/class/remoteproc/remoteproc*; do
+    [ "$(cat $r/state)" = running ] && continue
+    echo start > $r/state 2>/dev/null && echo "TBAUTO[sdroot] started $(cat $r/name)" > /dev/kmsg
+    sleep 3
+done
+for i in $(seq 1 10); do [ -e /sys/class/net/wlan0 ] && break; sleep 1; done
+if [ -e /sys/class/net/wlan0 ] && [ "$(cat /sys/class/net/wlan0/operstate)" = down ]; then
+    ip link set wlan0 address 02:b8:70:4f:00:01
+    ip link set wlan0 up
+fi

@@ -1,0 +1,15 @@
+#!/bin/sh
+# iioread <name> [samples]: enable all scan elements, read N samples, print decoded values
+BB=/bin/busybox; N=${2:-5}
+for d in /sys/bus/iio/devices/iio:device*; do [ "$(cat $d/name)" = "$1" ] && D=$d; done
+[ -n "$D" ] || { echo "kein $1"; exit 1; }
+S=$D/scan_elements
+for e in $S/*_en; do echo 1 > $e; done
+for t in $S/*_type; do echo "$(basename $t)=$(cat $t)"; done
+echo 64 > $D/buffer/length; echo 1 > $D/buffer/enable
+dev=/dev/$(basename $D)
+# record size: sum of storage bits, aligned per element (all here 32/64 bit)
+$BB timeout 3 $BB dd if=$dev bs=4096 count=1 2>/dev/null > /tmp/iio.bin || true
+echo 0 > $D/buffer/enable
+sz=$($BB stat -c %s /tmp/iio.bin); echo "bytes=$sz"
+$BB od -A d -t d4 -v /tmp/iio.bin | $BB head -$((N+1))

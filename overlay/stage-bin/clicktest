@@ -1,0 +1,18 @@
+#!/bin/sh
+# Klick-Test: Varianten mit verschiedener Verzoegerung vor dem PA-Einschalten
+BB=/bin/busybox; P=/sys/module/snd_soc_aw8738/parameters
+msg() { echo "== $*"; for t in /dev/tty1; do echo "$*" > $t 2>/dev/null; done; }
+AM="/bin/alp amixer -c 0"
+for i in $(seq 1 30); do $BB grep -q lenovo /proc/asound/cards && break; $BB sleep 1; done
+ls $P || P=$(ls -d /sys/module/*aw8738*/parameters | head -1); echo "P=$P"
+for c in "PRI_MI2S_RX Audio Mixer MultiMedia1:on" "RX1 MIX1 INP1:RX1" "RX2 MIX1 INP1:RX2" "RDAC2 MUX:RX2" "HPHL:Switch" "HPHR:Switch" "RX1 Digital:78" "RX2 Digital:78"; do
+  $AM sset "${c%%:*}" "${c#*:}" >/dev/null || echo "FEHLER $c"; done
+n=1
+for d in 2 100 300; do
+  echo $d > $P/off_delay_ms
+  msg "VARIANTE $n (Abschalt-Pause $d ms): Ton kommt gleich ..."; $BB sleep 3
+  /bin/alp busybox timeout 6 speaker-test -D plughw:0,0 -c 2 -r 48000 -t sine -f 440 -l 1 -s 1 >/dev/null 2>&1
+  msg "VARIANTE $n: Ton aus - Abschalten der Verstaerker in ca. 5 s"; $BB sleep 8
+  n=$((n+1))
+done
+msg "KLICKTEST ENDE"

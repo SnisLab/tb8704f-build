@@ -1,0 +1,6 @@
+#!/bin/sh
+# plain pipe shell on the USB serial gadget (host tool: test/usbsh.py)
+# open only while a host is connected (USB role switch, t120)
+while [ ! -c /dev/ttyGS0 ] || ! grep -qs configured /sys/class/udc/*/state; do sleep 1; done
+stty -F /dev/ttyGS0 -echo -onlcr 2>/dev/null
+sh </dev/ttyGS0 2>&1 | cat >/dev/ttyGS0

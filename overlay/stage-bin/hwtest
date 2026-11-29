@@ -1,0 +1,19 @@
+#!/bin/sh
+BB=/bin/busybox
+msg() { echo "== $*"; for t in /dev/tty1; do echo "$*" > $t 2>/dev/null; done; }
+$BB dmesg | $BB grep -iE "sx9310|haptic|gpio-keys|i2c_qup 7af8000" | $BB tail -12
+for e in /sys/class/input/event*; do echo "$(basename $e): $(cat $e/device/name)"; done
+ev() { for e in /sys/class/input/event*; do $BB grep -qi "$1" $e/device/name && { echo /dev/input/$(basename $e); return; }; done; }
+HAP=$(ev hapt); [ -n "$HAP" ] || HAP=$(ev "spmi"); KEYS=$(ev gpio-keys); echo "HAP=$HAP KEYS=$KEYS"
+for d in /sys/bus/iio/devices/iio:device*; do echo "$d: $(cat $d/name)"; ls $d | $BB grep -E "raw|sampling" | $BB head; done
+SX=$($BB grep -l sx9310 /sys/bus/iio/devices/*/name 2>/dev/null | $BB head -1 | $BB xargs -r dirname)
+q() { /bin/alp evtest --query $KEYS EV_SW $1; echo "$1=$?"; }
+q SW_LID; q SW_DOCK
+msg "TEST 1: VIBRATION - 3x kurz, dann 1x lang"
+$BB sleep 2; for i in 1 2 3; do /bin/vibe $HAP 200; $BB sleep 0.3; done; /bin/vibe $HAP 1000
+msg "TEST 2: HAND/FINGER 10 s nah an den Rand oben (SAR-Sensor)"
+for i in $(seq 1 20); do r=""; for c in $SX/in_proximity*_raw; do r="$r $(cat $c 2>/dev/null)"; done; echo "sx t=$i:$r"; $BB sleep 0.5; done
+msg "TEST 3: HUELLE/MAGNET 15 s: zu - auf - zu - auf (falls vorhanden)"
+/bin/alp busybox timeout 15 evtest $KEYS 2>&1 | $BB grep -E "EV_SW|SW_" | $BB tail -20
+q SW_LID; q SW_DOCK
+msg "HW-TEST ENDE"

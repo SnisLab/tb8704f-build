@@ -1,0 +1,5 @@
+#!/bin/sh
+# smbchg resets the PC-port (SDP) input limit to 100 mA after enumeration; allow USB 2.0 500 mA
+U=$(grep -l smbchg /sys/class/power_supply/*/uevent 2>/dev/null | head -1); U=${U%/uevent}
+[ -n "$U" ] && grep -q "\[SDP\]\|\[Unknown\]" $U/usb_type 2>/dev/null && \
+    [ "$(cat $U/input_current_limit)" -lt 500000 ] && echo 500000 > $U/input_current_limit

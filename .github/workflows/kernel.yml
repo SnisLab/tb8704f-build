@@ -1,0 +1,56 @@
+name: kernel-compile-check
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Kernel branch or tag of SnisLab/linux_lenovo_TB8704'
+        default: 'tb8704f/6.12.y'
+  repository_dispatch:
+    types: [kernel-push]
+  schedule:
+    - cron: '41 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ghcr.io/snislab/tb8704f-build:24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [release, test]
+    env:
+      KREF: ${{ github.event.inputs.ref || github.event.client_payload.ref || 'tb8704f/6.12.y' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SnisLab/linux_lenovo_TB8704
+          ref: ${{ env.KREF }}
+          path: linux
+          fetch-depth: 1
+      - name: Prepare initramfs binaries (test variant)
+        if: matrix.variant == 'test'
+        env:
+          TB_NO_DOCKER: '1'
+          TB_SRC: ${{ github.workspace }}/linux
+        run: scripts/prepare-initramfs.sh
+      - name: Build ${{ matrix.variant }}
+        env:
+          TB_NO_DOCKER: '1'
+          TB_SRC: ${{ github.workspace }}/linux
+          VARIANT: ${{ matrix.variant }}
+          NO_OVERLAY: '1'
+          TB_OUT: ${{ github.workspace }}/out/kbuild-${{ matrix.variant }}
+        run: ./build.sh ci-${{ matrix.variant }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tb8704f-${{ matrix.variant }}
+          path: |
+            images/ci-${{ matrix.variant }}/Image.gz-dtb
+            images/ci-${{ matrix.variant }}/*.dtb
+            images/ci-${{ matrix.variant }}/config
+            images/ci-${{ matrix.variant }}/SHA256SUMS

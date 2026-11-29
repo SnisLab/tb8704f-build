@@ -1,0 +1,10 @@
+#!/bin/sh
+BB=/bin/busybox; B=/sys/class/power_supply/qcom-battery; RTC=/sys/class/rtc/rtc0
+r() { echo "$1 t=$($BB cut -d' ' -f1 /proc/uptime) cap=$(cat $B/capacity) U=$(( $(cat $B/voltage_now)/1000 ))mV I=$(( $(cat $B/current_now)/1000 ))mA"; }
+r start
+for i in 1 2 3 4 5 6; do for c in 1 2 3 4 5 6 7 8; do $BB timeout 30 sh -c 'while :; do :; done' & done; $BB sleep 31; r load$i; done
+echo none > /sys/power/pm_test 2>/dev/null; echo 0 > $RTC/wakealarm; echo +20 > $RTC/wakealarm
+a=$(cat $RTC/wakealarm); n=$(cat $RTC/since_epoch); [ $((a-n)) -gt 0 ] && [ $((a-n)) -le 60 ] && echo mem > /sys/power/state
+r after_suspend
+for i in 1 2 3 4; do for c in 1 2 3 4 5 6 7 8; do $BB timeout 30 sh -c 'while :; do :; done' & done; $BB sleep 31; r post$i; done
+$BB dmesg | $BB grep -i "fg\|fuel\|battery" | $BB grep -v TBAUTO | $BB tail -8

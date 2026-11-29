@@ -1,0 +1,10 @@
+#!/bin/sh
+# After a headphone playback: set digital codec registers to the Android idle values step by step.
+BB=/bin/busybox; L=0x0c0f0000
+m() { for t in /dev/tty1; do echo "$*" > $t 2>/dev/null; done; echo "$*"; }
+w() { $BB devmem $((L + $1)) 32 $2; echo "  $(printf 0x%03x $1) = $($BB devmem $((L + $1)) 32)"; }
+m "0) Stille nach Wiedergabe - Rauschen? (8 s)"; $BB sleep 8
+m "1) RX1/RX2_B4 = 0x18 (8 s)"; w 0x4c 0x18; w 0x6c 0x18; $BB sleep 8
+m "2) RX1/RX2/RX3_B5 = 0x68 (8 s)"; w 0x50 0x68; w 0x70 0x68; w 0x90 0x68; $BB sleep 8
+m "3) MCLK_CTL = 1 (8 s)"; w 0x24 0x01; $BB sleep 8
+m "HISSTEST ENDE"

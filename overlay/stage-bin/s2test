@@ -1,0 +1,29 @@
+#!/bin/sh
+# Real s2idle test with a user watching. 1) RTC alarm 15 s, 2) power button.
+BB=/bin/busybox; P=/sys/power/pm_test
+msg() { echo "$*"; for t in /dev/tty1; do echo "$*" > $t 2>/dev/null; done; }
+[ "$(cat /sys/power/mem_sleep)" = "[s2idle]" ] || { msg "ABBRUCH mem_sleep"; exit 1; }
+if [ -e $P ]; then echo none > $P; $BB grep -q "\[none\]" $P || { msg "ABBRUCH pm_test"; exit 1; }; fi
+RTC=/sys/class/rtc/rtc0; msg "rtc0: $(cat $RTC/name 2>/dev/null) wakealarm=$(ls $RTC/wakealarm 2>&1)"
+stat() { msg "stats: success=$(cat /sys/power/suspend_stats/success 2>/dev/null) fail=$(cat /sys/power/suspend_stats/fail 2>/dev/null) last_hw_sleep=$(cat /sys/power/suspend_stats/last_hw_sleep 2>/dev/null) wakeup=$(cat /sys/power/pm_wakeup_irq 2>/dev/null)"; }
+up() { $BB cut -d' ' -f1 /proc/uptime; }
+# Durchgang 1: RTC
+msg "SUSPEND 1: Wecker in 15 s - bitte NICHTS druecken (falls nach 40 s noch dunkel: Power kurz)"
+$BB sleep 3; echo 0 > $RTC/wakealarm; echo +15 > $RTC/wakealarm
+t0=$(up); echo mem > /sys/power/state; rc=$?; t1=$(up)
+msg "WACH 1: rc=$rc, Schlafdauer $($BB awk -v a=$t0 -v b=$t1 'BEGIN{print b-a}')s"; stat
+$BB cat /sys/class/power_supply/qcom-battery/capacity 2>/dev/null
+$BB sleep 5
+# Durchgang 2: Power-Taste
+echo 0 > $RTC/wakealarm
+msg "SUSPEND 2: gleich dunkel - bitte nach ca. 10 s Power KURZ druecken"
+$BB sleep 4; t0=$(up); echo mem > /sys/power/state; rc=$?; t1=$(up)
+msg "WACH 2: rc=$rc, Schlafdauer $($BB awk -v a=$t0 -v b=$t1 'BEGIN{print b-a}')s"; stat
+$BB sleep 3
+msg "Funktionstest nach Resume: WLAN-Scan + Ton"
+/bin/wscan wlan0 2>&1 | $BB tail -2
+/bin/alp amixer -c 0 sset 'PRI_MI2S_RX Audio Mixer MultiMedia1' on >/dev/null; for c in "RX1 MIX1 INP1:RX1" "RX2 MIX1 INP1:RX2" "RDAC2 MUX:RX2" "HPHL:Switch" "HPHR:Switch" "RX1 Digital:78" "RX2 Digital:78"; do /bin/alp amixer -c 0 sset "${c%%:*}" "${c#*:}" >/dev/null; done
+/bin/alp aplay -q -D plughw:0,0 /usr/share/sounds/musik.wav 2>&1
+cat /sys/class/watchdog/watchdog0/state
+msg "SUSPENDTEST ENDE"
+$BB dmesg | $BB grep -E "PM: |suspend|resume|wakeup|Freezing|Restarting|timeout|Oops|WARNING" | $BB tail -30

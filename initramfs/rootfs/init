@@ -1,0 +1,303 @@
+#!/bin/sh
+# TB-8704F fail-safe test init (PID 1).
+# Rules: never write to eMMC; always end in a reboot back to Android.
+#  - hardware watchdog (/dev/watchdog) is opened and kept open by PID 1;
+#    it is only fed while this loop makes progress
+#  - after TB_TEST_SECONDS the init reboots itself; if that reboot hangs,
+#    the watchdog bites
+PATH=/bin:/sbin
+export PATH
+BB=/bin/busybox
+
+. /etc/tb.conf 2>/dev/null
+: "${TB_TAG:=unknown}"
+: "${TB_MODE:=normal}"          # normal | wdtest | panictest | sdroot
+: "${TB_TEST_SECONDS:=60}"
+: "${TB_PET_INTERVAL:=5}"
+
+PMSG=/dev/pmsg0
+T0=$($BB cut -d. -f1 /proc/uptime 2>/dev/null)
+
+log() {
+    line="TBAUTO[$TB_TAG] $*"
+    echo "$line"
+    echo "$line" > /dev/kmsg 2>/dev/null
+    [ -c "$PMSG" ] && echo "$line" > "$PMSG" 2>/dev/null
+}
+
+$BB mount -t proc proc /proc
+$BB mount -t sysfs sysfs /sys
+$BB mount -t devtmpfs devtmpfs /dev
+$BB mkdir -p /run /tmp
+$BB mount -t tmpfs tmpfs /run
+$BB mount -t tmpfs tmpfs /tmp
+$BB --install -s /bin 2>/dev/null
+$BB mkdir -p /sys/fs/pstore
+$BB mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+
+# safe landing: LK restart reason in IMEM -> recovery (TWRP) on any warm reset
+IMEM_RR=0x0860065c
+$BB devmem $IMEM_RR 32 0x77665502 2>/dev/null
+log "IMEM restart_reason=$($BB devmem $IMEM_RR 32 2>&1)"
+log "INIT-START mode=$TB_MODE test_seconds=$TB_TEST_SECONDS uptime=$($BB cat /proc/uptime)"
+log "UNAME $($BB uname -a)"
+log "CMDLINE $($BB cat /proc/cmdline)"
+
+# ---- bring cluster 1 online (booted with maxcpus=4: LK leaves it on XO) ----
+if [ "${TB_CLUSTER1:-0}" = 1 ]; then  # unstable (t027): shared PLL / 2 policies
+    for c in 4 5 6 7; do
+        [ -e /sys/devices/system/cpu/cpu$c/online ] && echo 1 > /sys/devices/system/cpu/cpu$c/online 2>/dev/null
+    done
+fi
+log "CPUS online=$($BB cat /sys/devices/system/cpu/online)"
+
+# ---- charging: SDP (PC port) needs an explicit input current limit ----
+U=/sys/class/power_supply/qcom-smbchg-usb
+if [ -w $U/input_current_limit ]; then
+    log "CHARGE kernel default icl=$($BB cat $U/input_current_limit) type=$($BB cat $U/usb_type 2>/dev/null)"
+    echo 900000 > $U/input_current_limit 2>/dev/null  # t038: best (~440 mA into battery)
+    log "CHARGE icl=$($BB cat $U/input_current_limit) status=$($BB cat /sys/class/power_supply/qcom-battery/status 2>/dev/null) cap=$($BB cat /sys/class/power_supply/qcom-battery/capacity 2>/dev/null)"
+fi
+
+# ---- cpuidle: optionally keep only WFI (state0) ----
+if [ "${TB_IDLE:-}" = wfi ]; then
+    for st in /sys/devices/system/cpu/cpu*/cpuidle/state[1-9]; do
+        [ -e $st/disable ] && echo 1 > $st/disable
+    done
+    log "CPUIDLE deep states disabled: $($BB cat /sys/devices/system/cpu/cpu0/cpuidle/state*/name 2>/dev/null | $BB tr '\n' ' ')"
+fi
+
+# ---- fixed cpufreq governor (bring-up: rule out DVFS transitions) ----
+if [ -n "${TB_GOV:-}" ]; then
+    for p in /sys/devices/system/cpu/cpufreq/policy*; do echo $TB_GOV > $p/scaling_governor 2>/dev/null; done
+    log "CPUFREQ governor=$TB_GOV f=$($BB cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq)"
+fi
+
+# ---- CPU frequency cap (silent resets under load at top OPPs, t028) ----
+if [ -n "${TB_MAXFREQ:-}" ]; then
+    for p in /sys/devices/system/cpu/cpufreq/policy*; do echo $TB_MAXFREQ > $p/scaling_max_freq 2>/dev/null; done
+    log "CPUFREQ cap=$TB_MAXFREQ"
+fi
+
+# ---- watchdog -------------------------------------------------------------
+WD=0
+log "WDT step: before sysfs/open"
+HW_WD=/dev/watchdog
+for w in /sys/class/watchdog/watchdog*; do
+    [ "$($BB cat $w/identity 2>/dev/null)" = "Software Watchdog" ] && continue
+    [ -e "$w" ] && HW_WD=/dev/$($BB basename $w)
+done
+if [ -c $HW_WD ] && [ "${TB_NOWDT:-0}" != 1 ]; then
+    log "WDT step: opening $HW_WD"
+    if exec 3>$HW_WD; then
+        WD=1
+        log "WDT step: opened, first ping"
+        printf x >&3
+        log "WDT step: pinged"
+    fi
+fi
+for f in identity state timeout pretimeout bootstatus status; do
+    v=$($BB cat /sys/class/watchdog/watchdog0/$f 2>/dev/null)
+    [ -n "$v" ] && log "WDT $f=$v"
+done
+log "WDT opened=$WD"
+log "WDT-IRQ $($BB grep -i wdt /proc/interrupts | $BB tr -s ' ')"
+
+# softdog backstop: the APSS WDT stops counting while all CPUs sit in power collapse, so an idle
+# system with a dead feeder may never bite (t081). softdog (hrtimer) panics -> panic=-1 -> TWRP.
+SD_WD=0
+for w in /sys/class/watchdog/watchdog*; do
+    [ "$($BB cat $w/identity 2>/dev/null)" = "Software Watchdog" ] || continue
+    if exec 4>/dev/$($BB basename $w); then SD_WD=1; printf x >&4; fi
+done
+log "SOFTDOG opened=$SD_WD"
+pet() { [ "$WD" = 1 ] && printf x >&3; [ "$SD_WD" = 1 ] && printf x >&4; }
+
+# ---- storage: force every block device read-only, never mount ----
+ro_blk() {
+    for b in /sys/class/block/mmcblk*; do
+        [ -e "$b" ] || continue
+        n=$($BB basename $b)
+        # only a removable SD card (type "SD") may stay writable; eMMC always ro
+        d=${n%%p[0-9]*}; t=$($BB cat /sys/block/$d/device/type 2>/dev/null)
+        [ "$t" = SD ] && continue
+        [ -b /dev/$n ] && $BB blockdev --setro /dev/$n 2>/dev/null
+    done
+}
+ro_blk
+
+# ---- firmware from eMMC, strictly read-only (blockdev already --setro) ----
+# block devices by type, never by number (mmcblk numbering swapped once, t083)
+disk_of_type() { for d in /sys/block/mmcblk*; do [ "$($BB cat $d/device/type 2>/dev/null)" = "$1" ] && { $BB basename $d; return; }; done; }
+fw_setup() {
+    EM=$(disk_of_type MMC); [ -n "$EM" ] || { log "FW no eMMC found"; return; }
+    M=/dev/disk/modem; P=/dev/disk/persist
+    $BB mkdir -p /fw/modem /fw/persist /fw/lib/wlan/prima
+    pm=""; pp=""
+    for b in /sys/class/block/${EM}p*; do
+        n=$($BB grep PARTNAME $b/uevent | $BB cut -d= -f2)
+        [ "$n" = modem ] && pm=/dev/$($BB basename $b)
+        [ "$n" = persist ] && pp=/dev/$($BB basename $b)
+    done
+    [ -n "$pm" ] && $BB mount -t vfat -o ro,shortname=lower $pm /fw/modem
+    [ -n "$pp" ] && $BB mount -t ext4 -o ro,noload $pp /fw/persist
+    ps=""
+    for b in /sys/class/block/${EM}p*; do
+        [ "$($BB grep PARTNAME $b/uevent | $BB cut -d= -f2)" = system ] && ps=/dev/$($BB basename $b)
+    done
+    $BB mkdir -p /fw/system /fw/lib/qcom
+    [ -n "$ps" ] && $BB mount -t ext4 -o ro,noload $ps /fw/system
+    V=/fw/system/system/vendor/firmware
+    for f in a530_pm4.fw a530_pfp.fw a506_zap.mdt a506_zap.b00 a506_zap.b01 a506_zap.b02; do
+        [ -e $V/$f ] && $BB ln -sf $V/$f /fw/lib/qcom/$f && $BB ln -sf $V/$f /fw/lib/$f
+    done
+    for f in /fw/modem/image/wcnss.* /fw/modem/image/adsp.*; do [ -e "$f" ] && $BB ln -sf $f /fw/lib/; done
+    [ -e /fw/persist/WCNSS_qcom_wlan_nv.bin ] && $BB ln -sf /fw/persist/WCNSS_qcom_wlan_nv.bin /fw/lib/wlan/prima/
+    # mainline layout (firmware-name in the board DT): qcom/msm8953/lenovo/tb8704f/
+    FWD=/fw/lib/qcom/msm8953/lenovo/tb8704f; $BB mkdir -p $FWD
+    for f in /fw/modem/image/wcnss.* /fw/modem/image/adsp.*; do [ -e "$f" ] && $BB ln -sf $f $FWD/; done
+    for f in a506_zap.mdt a506_zap.b00 a506_zap.b01 a506_zap.b02; do [ -e $V/$f ] && $BB ln -sf $V/$f $FWD/$f; done
+    [ -e /fw/persist/WCNSS_qcom_wlan_nv.bin ] && $BB ln -sf /fw/persist/WCNSS_qcom_wlan_nv.bin $FWD/
+    # sensor registry for the ADSP sensor hub (served by the in-kernel sns-reg, read-only)
+    [ -e /fw/persist/sensors/sns.reg ] && $BB mkdir -p /fw/lib/qcom/sensors && \
+        $BB ln -sf /fw/persist/sensors/sns.reg /fw/lib/qcom/sensors/sns.reg
+    echo -n /fw/lib > /sys/module/firmware_class/parameters/path
+    log "FW modem=$pm persist=$pp files=$($BB ls /fw/lib | $BB tr '\n' ' ') nv=$($BB ls /fw/lib/wlan/prima)"
+    log "FW mounts: $($BB grep /fw /proc/mounts | $BB tr '\n' ';')"
+}
+start_adsp() {
+    for r in /sys/class/remoteproc/remoteproc*; do
+        case "$($BB cat $r/name 2>/dev/null)" in
+        *c200000*|adsp)
+            [ "$($BB cat $r/state)" = running ] || echo start > $r/state 2>/dev/null
+            log "ADSP state=$($BB cat $r/state)";;
+        esac
+    done
+}
+start_wcnss() {
+    for r in /sys/class/remoteproc/remoteproc*; do
+        [ -e $r/name ] || continue
+        case "$($BB cat $r/name)" in
+        *a204000*|*wcnss*|*pronto*)
+            log "WCNSS $r name=$($BB cat $r/name) state=$($BB cat $r/state)"
+            echo start > $r/state 2>/dev/null
+            $BB sleep 3
+            log "WCNSS state=$($BB cat $r/state) ifaces=$($BB ls /sys/class/net | $BB tr '\n' ' ')";;
+        esac
+    done
+}
+# TB_WLAN: 0 off, 1 setup+start, 2 setup only (start from host via usbsh)
+# start ~5 s later in the background: starting Pronto at ~3 s killed t039
+wlan_up() {
+    $BB sleep 5
+    start_wcnss
+    for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /sys/class/net/wlan0 ] && break; $BB sleep 1; done
+    if [ -e /sys/class/net/wlan0 ]; then
+        $BB ip link set wlan0 address 02:b8:70:4f:00:01   # locally administered
+        $BB ip link set wlan0 up
+        log "WLAN wlan0 up=$? fw=$($BB dmesg | $BB grep -o "WLAN version.*" | $BB head -1)"
+    else
+        log "WLAN no wlan0"
+    fi
+}
+[ "${TB_AUDIO:-1}" = 1 ] && ( $BB sleep 2; start_adsp ) 3>&- 4>&- &
+case "${TB_WLAN:-1}" in
+1) fw_setup; ( wlan_up ) 3>&- 4>&- & ;;
+2) fw_setup;;
+esac
+
+# ---- diagnostics ----------------------------------------------------------
+diag() {
+    log "DIAG mmc: $($BB ls /sys/class/mmc_host 2>/dev/null | $BB tr '\n' ' ')"
+    log "DIAG blk: $($BB ls /sys/class/block 2>/dev/null | $BB tr '\n' ' ')"
+    log "DIAG udc: $($BB ls /sys/class/udc 2>/dev/null) state=$($BB cat /sys/class/udc/*/state 2>/dev/null)"
+    log "DIAG mem: $($BB grep -E 'MemTotal|MemFree' /proc/meminfo | $BB tr -s ' ' | $BB tr '\n' ' ')"
+    log "DIAG cpus: $($BB cat /sys/devices/system/cpu/online 2>/dev/null)"
+    log "DIAG thermal: $($BB cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | $BB tr '\n' ' ')"
+    log "DIAG power: $(for p in /sys/class/power_supply/*; do echo -n "$($BB basename $p):$($BB cat $p/capacity 2>/dev/null)/$($BB cat $p/status 2>/dev/null) "; done) uV=$($BB cat /sys/class/power_supply/qcom-battery/voltage_now 2>/dev/null) uA=$($BB cat /sys/class/power_supply/qcom-battery/current_now 2>/dev/null)"
+    $BB dmesg | $BB grep -iE "error|fail|warn|bug|oops|unable" | $BB grep -v TBAUTO | $BB tail -n 40 | while read -r l; do log "DMESG-ERR $l"; done
+}
+diag
+
+# ---- sdroot: switch into the Alpine system on the microSD card ----------------
+# guard inside the SD rootfs (/usr/local/sbin/tb-guard) takes over watchdog + deadline
+if [ "$TB_MODE" = sdroot ]; then
+    sd=""; SDD=$(disk_of_type SD); [ -n "$SDD" ] && sd=/dev/${SDD}p1
+    $BB mkdir -p /newroot
+    if [ -n "$sd" ] && $BB mount -t ext4 -o rw,noatime $sd /newroot && \
+       [ -e /newroot/etc/tb-sdroot ] && [ -e /newroot/sbin/init ]; then
+        log "SDROOT waiting for ADSP/WLAN setup jobs"
+        wait
+        # copy the (read-only, symlinked) firmware tree once (busybox cp -n copies nothing, t097)
+        $BB mkdir -p /newroot/lib/firmware
+        if [ ! -e /newroot/lib/firmware/.tb-fw-copied ]; then
+            $BB cp -rL /fw/lib/. /newroot/lib/firmware/ && $BB touch /newroot/lib/firmware/.tb-fw-copied
+        fi
+        echo "END=$((T0 + TB_TEST_SECONDS))" > /newroot/etc/tb-guard.conf
+        echo "TAG=$TB_TAG-sd" >> /newroot/etc/tb-guard.conf
+        echo -n /lib/firmware > /sys/module/firmware_class/parameters/path
+        log "SDROOT switch_root to $sd (fw $($BB find /newroot/lib/firmware -type f | $BB wc -l) files)"
+        $BB sync
+        pet
+        # fd 3 (APSS WDT) and fd 4 (softdog) stay open across switch_root: inherited by the new PID 1 and by
+        # tb-guard, so a dead guard means a watchdog bite (no kernel keepalive)
+        exec $BB switch_root /newroot /sbin/init
+    fi
+    log "SDROOT not available ($sd), staying in ramdisk"
+    $BB umount /newroot 2>/dev/null
+fi
+
+# ---- USB serial shell (best effort) -----------------------------------------
+( while :; do
+      # only open the port while a host is connected: a re-open after a
+      # disconnect blocks the gadget unbind on a USB role switch (t120)
+      if [ -c /dev/ttyGS0 ] && $BB grep -qs configured /sys/class/udc/*/state; then
+          $BB stty -F /dev/ttyGS0 -echo -onlcr 2>/dev/null
+          $BB sh </dev/ttyGS0 2>&1 | $BB cat >/dev/ttyGS0
+      fi
+      $BB sleep 1
+  done ) 3>&- 4>&- &
+
+# ---- test modes -------------------------------------------------------------
+case "$TB_MODE" in
+wdtest)
+    log "WDTEST stop feeding watchdog now; expecting hardware reset in <=31s"
+    while :; do $BB sleep 1; log "WDTEST alive uptime=$($BB cut -d' ' -f1 /proc/uptime)"; done
+    ;;
+panictest)
+    log "PANICTEST triggering sysrq crash"
+    $BB sleep 2
+    echo c > /proc/sysrq-trigger
+    ;;
+esac
+
+# ---- main loop -------------------------------------------------------------
+END=$((T0 + TB_TEST_SECONDS))
+while :; do
+    now=$($BB cut -d. -f1 /proc/uptime)
+    [ "$now" -ge "$END" ] && break
+    [ -e /run/tb-reboot ] && { log "REBOOT requested by host"; break; }
+    ro_blk
+    pet
+    # g_serial is self-powered (MaxPower 0): every SET_CONFIG makes dwc3 set ICL 0 -> charge path off (t103)
+    [ -w "$U/input_current_limit" ] && [ "$($BB cat $U/input_current_limit 2>/dev/null)" -lt 900000 ] 2>/dev/null && \
+        echo 900000 > $U/input_current_limit 2>/dev/null
+    log "ALIVE uptime=$now udc=$($BB cat /sys/class/udc/*/state 2>/dev/null)"
+    $BB sleep "$TB_PET_INTERVAL"
+done
+
+diag
+log "TEST-DONE rebooting to Android"
+$BB sync
+$BB sleep 1
+# warm reset via PS_HOLD (PMIC set to warm by qcom_pon.warm_reset, IMEM cookie kept)
+$BB devmem $IMEM_RR 32 0x77665502
+log "PSHOLD drop (IMEM=$($BB devmem $IMEM_RR 32))"
+$BB sleep 1
+$BB devmem 0x004ab000 32 0
+$BB sleep 3
+log "PSHOLD drop had no effect, falling back to reboot -f"
+$BB reboot -f
+# reboot did not happen: stop feeding, watchdog will bite
+log "REBOOT-RETURNED waiting for watchdog"
+while :; do $BB sleep 10; done

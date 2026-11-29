@@ -1,0 +1,24 @@
+#!/bin/sh
+# Hoertest 2: PAs per Kernel (aw8738-Treiber, Modus 5, nur waehrend Wiedergabe)
+BB=/bin/busybox
+msg() { echo "== $*"; for t in /dev/tty1; do echo "$*" > $t 2>/dev/null; done; }
+AM="/bin/alp amixer -c 0"
+$BB grep -q debugfs /proc/mounts || $BB mount -t debugfs none /sys/kernel/debug
+for i in $(seq 1 30); do $BB grep -q lenovo /proc/asound/cards && break; $BB sleep 1; done
+$BB dmesg | $BB grep -iE "aw8738|amplifier|Speaker Amp"
+s() { $AM sset "$@" >/dev/null 2>&1 && echo "ok: $*" || echo "FEHLER: $*"; }
+s 'PRI_MI2S_RX Audio Mixer MultiMedia1' on
+s 'RX1 MIX1 INP1' RX1
+s 'RX2 MIX1 INP1' RX2
+s 'RDAC2 MUX' RX2
+s 'HPHL' Switch
+s 'HPHR' Switch
+s 'RX1 Digital' 78
+s 'RX2 Digital' 78
+gp() { $BB grep -E "gpio(6|134) " /sys/kernel/debug/gpio; }
+play() { /bin/alp busybox timeout ${2:-8} speaker-test -D plughw:0,0 -c 2 -r 48000 -t sine -f 440 -l 1 $1 2>&1 | $BB tail -3; }
+msg "TEST 1: 6 s STILLE vor Ton - Rascheln?"; gp; $BB sleep 6
+msg "TEST 2: Ton links, dann rechts"; ( $BB sleep 3; echo "-- waehrend Wiedergabe:"; gp; D=$(ls -d /sys/kernel/debug/asoc/*/*f000*/dapm 2>/dev/null|head -1); cat "$D/HPHL PA" "$D/HPHR PA" 2>/dev/null | $BB grep -i "^HPH" ) & play
+msg "TEST 3: 6 s STILLE nach Ton - Rascheln?"; $BB sleep 1; gp; $BB sleep 5
+msg "TEST ENDE"
+$BB dmesg | $BB grep -iE "aw8738|asoc|q6afe|q6asm|error" | $BB tail -15

@@ -1,0 +1,24 @@
+#!/bin/sh
+# install /tmp/sdroot.tar.gz onto the microSD card; refuses anything but a ~2 GB SD card
+BB=/bin/busybox; N=""; for d in /sys/block/mmcblk*; do [ "$($BB cat $d/device/type 2>/dev/null)" = SD ] && N=$($BB basename $d); done; [ -n "$N" ] || { echo "ABBRUCH: keine SD"; exit 1; }; D=/dev/$N; P=${D}p1
+true
+sz=$($BB cat /sys/block/$N/size); [ "$sz" -lt 5000000 ] || { echo "ABBRUCH: zu gross ($sz)"; exit 1; }
+true
+[ -b $P ] || { echo "ABBRUCH: keine Partition $P"; exit 1; }
+$BB grep -q "^$D" /proc/mounts && { echo "ABBRUCH: SD gemountet"; exit 1; }
+T=/tmp/r; $BB rm -rf $T; $BB mkdir -p $T; $BB tar -xzf /tmp/sdroot.tar.gz -C $T
+$BB mount -o bind /dev $T/dev; $BB mount -t proc proc $T/proc
+$BB chroot $T /bin/busybox --install -s >/dev/null 2>&1
+MK=$($BB chroot $T /bin/sh -c 'command -v mkfs.ext4 || ls /sbin/mke2fs /usr/sbin/mke2fs 2>/dev/null | head -1')
+echo "mkfs: $MK"
+$BB chroot $T $MK -F -q -t ext4 -L tbroot $P && echo "mkfs ok"
+$BB umount $T/proc $T/dev
+$BB mkdir -p /mnt/sd; $BB mount -t ext4 $P /mnt/sd
+$BB tar -xzf /tmp/sdroot.tar.gz -C /mnt/sd
+$BB mount -t proc proc /mnt/sd/proc
+$BB chroot /mnt/sd /bin/busybox --install -s
+$BB umount /mnt/sd/proc
+ls -la /mnt/sd/sbin/init /mnt/sd/etc/tb-sdroot; $BB chroot /mnt/sd /bin/busybox --list | $BB grep -cx devmem
+$BB df -h /mnt/sd | $BB tail -1
+$BB sync; $BB umount /mnt/sd && echo "SDINSTALL OK"
+$BB rm -rf $T

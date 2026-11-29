@@ -1,0 +1,11 @@
+#!/bin/sh
+BB=/bin/busybox
+for i in $(seq 1 30); do $BB grep -q lenovo /proc/asound/cards && break; $BB sleep 1; done
+cat /proc/asound/cards
+U="/bin/alp alsaucm -c hw:0"
+$U list _verbs; $U set _verb HiFi set _enadev Speaker set _enadev Mic 2>&1; echo "rc=$?"
+$U get _verb 2>&1; $U list _devices/HiFi 2>&1
+for c in 'PRI_MI2S_RX Audio Mixer MultiMedia1' 'MultiMedia2 Mixer TERT_MI2S_TX' 'RX1 MIX1 INP1' 'RX2 MIX1 INP1' 'RDAC2 MUX' 'HPHL' 'HPHR' 'RX1 Digital' 'RX2 Digital' 'DEC1 MUX' 'CIC1 MUX' 'ADC1' 'TX1 Digital'; do
+  echo "$c: $(/bin/alp amixer -c 0 sget "$c" | $BB grep -E "Item0|Mono:|Front Left:|\[on\]|\[off\]" | $BB head -1 | $BB tr -s ' ')"; done
+/bin/alp aplay -q -D plughw:0,0 /usr/share/sounds/musik.wav; echo "aplay rc=$?"
+/bin/alp arecord -q -D plughw:0,1 -f S16_LE -r 48000 -c 1 -d 2 /tmp/u.wav; echo "arecord rc=$? $(ls -la /alpine/tmp/u.wav | $BB awk '{print $5}')"

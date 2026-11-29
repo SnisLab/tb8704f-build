@@ -1,0 +1,23 @@
+#!/bin/sh
+# Battery draw with the USB charge path suspended (smbchg online=0); always re-enabled at the end.
+BB=/bin/busybox
+U=$(for p in /sys/class/power_supply/*; do $BB grep -q smbchg $p/uevent 2>/dev/null && echo $p; done | $BB head -1)
+[ -n "$U" ] || U=/sys/class/power_supply/qcom-smbchg-usb
+B=/sys/class/power_supply/qcom-battery
+trap 'echo 1 > $U/online' EXIT INT TERM
+avg() { s=0; n=0; for i in $($BB seq 1 ${2:-10}); do c=$(cat $B/current_now); s=$((s + c)); n=$((n + 1)); $BB sleep 1; done; echo "$1: I=$((s / n / 1000)) mA U=$(( $(cat $B/voltage_now) / 1000 )) mV cap=$(cat $B/capacity)% status=$(cat $B/status)"; }
+avg "mit USB-Laden (Referenz)" 5
+echo 0 > $U/online; $BB sleep 3
+avg "Akku, Display an, Leerlauf" 15
+BL=$(ls -d /sys/class/backlight/* | $BB head -1); b=$(cat $BL/brightness)
+echo 0 > $BL/brightness; avg "Akku, Backlight 0" 10
+echo 1 > /sys/class/graphics/fb0/blank 2>/dev/null; avg "Akku, Display blank" 15
+for i in 1 2 3 4 5 6 7 8; do $BB timeout 12 sh -c 'while :; do :; done' & done; $BB sleep 2; avg "Akku, Display blank, 8 Kerne Last" 8; wait
+echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null; echo $b > $BL/brightness
+echo 1 > $U/online; $BB sleep 2; avg "zurueck an USB" 3
+cat /sys/kernel/debug/clk/clk_summary 2>/dev/null | $BB head -0
+# --- FG check: discharge with charge path off, 8 cores load, sample capacity ---
+echo 0 > $U/online; $BB sleep 2
+for i in 1 2 3 4 5 6; do for c in 1 2 3 4 5 6 7 8; do $BB timeout 55 sh -c 'while :; do :; done' & done; $BB sleep 57
+  echo "FG$i status=$(cat $B/status) cap=$(cat $B/capacity) U=$(( $(cat $B/voltage_now)/1000 )) I=$(( $(cat $B/current_now)/1000 ))"; done
+echo 1 > $U/online; $BB sleep 3; echo "FG end status=$(cat $B/status) cap=$(cat $B/capacity)"

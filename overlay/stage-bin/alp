@@ -1,0 +1,10 @@
+#!/bin/sh
+# run a command inside the verified Alpine v3.24 userland (RAM only)
+BB=/bin/busybox; A=/alpine
+for d in dev proc sys; do
+  $BB grep -q " $A/$d " /proc/mounts || $BB mount -o bind /$d $A/$d
+done
+$BB grep -q " $A/tmp " /proc/mounts || $BB mount -t tmpfs tmpfs $A/tmp
+$BB grep -q " $A/run " /proc/mounts || $BB mount -t tmpfs tmpfs $A/run
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/tmp TERM=dumb
+exec $BB chroot $A "$@"

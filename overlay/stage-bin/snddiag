@@ -1,0 +1,16 @@
+#!/bin/sh
+BB=/bin/busybox
+$BB grep -q debugfs /proc/mounts || $BB mount -t debugfs none /sys/kernel/debug
+/bin/sndtest >/dev/null 2>&1 &   # nur fuer Routing; wir messen waehrend TON B
+$BB sleep 14
+CHIP=gpiochip0
+/bin/alp gpioinfo -c $CHIP 6 134
+for f in /sys/kernel/debug/asoc/*/*codec@f000*/dapm/* /sys/kernel/debug/asoc/*/dapm/*; do
+  case "$f" in *bias_level) echo "$f: $(cat "$f")";; esac
+done
+D=$(ls -d /sys/kernel/debug/asoc/*/*codec@f000*/dapm 2>/dev/null | head -1); echo "D=$D"
+for w in "HPHL PA" "HPHR PA" "HPHL DAC" "HPHL" "HPH_L" "CP" "RX_BIAS" "PDM_RX1" "RX1 CHAIN" "RX1 MIX1"; do echo "--- $w"; cat "$D/$w" 2>&1 | head -4; done
+ls /sys/kernel/debug/asoc/*/ 2>&1 | head -30
+for r in $(ls -d /sys/kernel/debug/regmap/*f000* /sys/kernel/debug/regmap/*codec* 2>/dev/null); do echo "== $r"; cat $r/registers 2>/dev/null | $BB grep -E "^(f0|f1)[0-9a-f]{2}:" | $BB head -120; done
+for g in 6 134; do printf "gpio$g ctl=%s io=%s\n" $($BB devmem $((0x01000000+g*0x1000)) 32) $($BB devmem $((0x01000004+g*0x1000)) 32); done
+wait

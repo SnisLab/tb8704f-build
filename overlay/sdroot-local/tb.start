@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "TBAUTO[sdroot] OpenRC default reached, uptime $(cat /proc/uptime)" > /dev/kmsg

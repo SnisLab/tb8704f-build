@@ -1,0 +1,1 @@
+for i in 1 2 3 4; do (while :; do :; done) & done; for s in 15 30 45 60; do sleep 15; echo "t=$s f0=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq) temp=$(cat /sys/class/thermal/thermal_zone0/temp)"; done; kill $(jobs -p); echo STRESS-SURVIVED

@@ -1,0 +1,10 @@
+# /etc/inittab (TB-8704F mainline test system)
+# tb-guard first: keeps the hardware watchdog fed and enforces the test deadline
+::sysinit:/usr/local/sbin/tb-guard start
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+::respawn:/usr/local/sbin/tb-usbsh
+tty1::respawn:/sbin/getty 38400 tty1
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown

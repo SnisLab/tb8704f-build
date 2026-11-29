@@ -1,0 +1,13 @@
+#!/bin/sh
+# Release kernel: USB serial gadget via configfs (bus-powered, 500 mA so dwc3 keeps charging enabled).
+# Test kernels use the built-in g_serial instead (cmdline has tb_restart_cookie) -> nothing to do.
+grep -q tb_restart_cookie /proc/cmdline && exit 0
+C=/sys/kernel/config
+grep -q " $C " /proc/mounts || mount -t configfs none $C 2>/dev/null
+G=$C/usb_gadget/tb; [ -d $C/usb_gadget ] || exit 0; [ -e $G/UDC ] && exit 0
+mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/acm.usb0
+echo 0x18d1 > $G/idVendor; echo 0x5af0 > $G/idProduct
+echo "TB-8704F" > $G/strings/0x409/product; SN=$(sed -n "s/.*androidboot.serialno=\([^ ]*\).*/\1/p" /proc/cmdline); echo "${SN:-tb8704f}" > $G/strings/0x409/serialnumber
+echo 500 > $G/configs/c.1/MaxPower; echo "ACM" > $G/configs/c.1/strings/0x409/configuration
+ln -s $G/functions/acm.usb0 $G/configs/c.1/
+ls /sys/class/udc | head -1 > $G/UDC

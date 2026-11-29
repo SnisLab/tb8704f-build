@@ -1,0 +1,14 @@
+#!/bin/sh
+BB=/bin/busybox
+msg() { echo "== $*"; for t in /dev/tty1; do echo "$*" > $t 2>/dev/null; done; }
+AM="/bin/alp amixer -c 0"
+for i in $(seq 1 30); do $BB grep -q lenovo /proc/asound/cards && break; $BB sleep 1; done
+for c in "PRI_MI2S_RX Audio Mixer MultiMedia1:on" "RX1 MIX1 INP1:RX1" "RX2 MIX1 INP1:RX2" "RDAC2 MUX:RX2" "HPHL:Switch" "HPHR:Switch"; do
+  $AM sset "${c%%:*}" "${c#*:}" >/dev/null || echo "FEHLER $c"; done
+for v in 78:-6 84:0; do
+  $AM sset 'RX1 Digital' ${v%%:*} >/dev/null; $AM sset 'RX2 Digital' ${v%%:*} >/dev/null
+  msg "MUSIK bei ${v#*:} dB (Ende: Ton wandert links->rechts)"; $BB sleep 2
+  /bin/alp aplay -D plughw:0,0 /usr/share/sounds/musik.wav 2>&1 | $BB tail -2
+  $BB sleep 7
+done
+msg "MUSIKTEST ENDE"

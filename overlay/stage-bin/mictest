@@ -1,0 +1,22 @@
+#!/bin/sh
+BB=/bin/busybox
+msg() { echo "== $*"; for t in /dev/tty1; do echo "$*" > $t 2>/dev/null; done; }
+AM="/bin/alp amixer -c 0"
+s() { $AM sset "$1" "$2" >/dev/null 2>&1 && echo "ok: $1=$2" || echo "FEHLER: $1=$2"; }
+for i in $(seq 1 30); do $BB grep -q lenovo /proc/asound/cards && break; $BB sleep 1; done
+/bin/alp arecord -l
+# Wiedergabe
+s 'PRI_MI2S_RX Audio Mixer MultiMedia1' on; s 'RX1 MIX1 INP1' RX1; s 'RX2 MIX1 INP1' RX2; s 'RDAC2 MUX' RX2
+s 'HPHL' Switch; s 'HPHR' Switch; s 'RX1 Digital' 84; s 'RX2 Digital' 84
+# Aufnahme
+s 'MultiMedia2 Mixer TERT_MI2S_TX' on
+s 'DEC1 MUX' ADC1; s 'CIC1 MUX' AMIC; s 'TX1 Digital' 84
+$AM sget 'ADC1' | $BB grep -E "Limits|Mono"; $AM sget 'ADC2 MUX' | $BB grep -E "Items|Item0"
+rec() { /bin/alp arecord -q -D plughw:0,1 -f S16_LE -r 48000 -c 1 -d 5 /tmp/$1.wav 2>&1; ls -la /alpine/tmp/$1.wav; /bin/alp sh -c "od -A n -j 44 -t d2 -v /tmp/$1.wav | busybox awk '{for(i=1;i<=NF;i++){v=\$i<0?-\$i:\$i; if(v>m)m=v; s+=v; n++}} END{print \"peak=\" m \" mean=\" int(s/n)}'"; }
+play() { /bin/alp aplay -q -D plughw:0,0 /tmp/$1.wav 2>&1; }
+for v in "1:4:84" "2:8:84" "3:8:100"; do
+  n=${v%%:*}; r=${v#*:}; g=${r%%:*}; t=${r#*:}
+  s 'ADC1' $g; s 'TX1 Digital' $t
+  msg "STUFE $n (ADC1=$g, TX1=$t): in 3 s 5 s sprechen"; $BB sleep 3; msg "STUFE $n: JETZT SPRECHEN"; rec s$n; msg "STUFE $n: Wiedergabe"; play s$n
+done
+msg "MIKROTEST ENDE"

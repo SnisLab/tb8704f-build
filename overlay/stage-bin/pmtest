@@ -1,0 +1,17 @@
+#!/bin/sh
+# Sicherer Suspend-Test: NUR mit pm_test (kein echter Schlaf). Regel 7.
+BB=/bin/busybox; P=/sys/power/pm_test
+[ -w $P ] || { echo "ABBRUCH: $P fehlt"; exit 1; }
+echo "pm_test: $(cat $P)"; echo "mem_sleep: $(cat /sys/power/mem_sleep)"; echo "state: $(cat /sys/power/state)"
+$BB grep -q "\[s2idle\]" /sys/power/mem_sleep || { echo "ABBRUCH: mem_sleep nicht s2idle"; exit 1; }
+for lvl in freezer devices platform; do
+  echo $lvl > $P
+  $BB grep -q "\[$lvl\]" $P || { echo "ABBRUCH: pm_test=$lvl nicht gesetzt: $(cat $P)"; exit 1; }
+  echo "=== Stufe $lvl (pm_test=$(cat $P))"; t0=$($BB cut -d' ' -f1 /proc/uptime)
+  echo mem > /sys/power/state; rc=$?
+  echo "rc=$rc dauer=$($BB awk -v a=$t0 '{print $1-a}' /proc/uptime)s"
+  $BB sleep 2
+done
+echo "=== Fehler/Warnungen:"; $BB dmesg | $BB grep -iE "PM:|suspend|resume|failed|error" | $BB grep -viE "firmware load|a530|regulatory" | $BB tail -60
+echo "=== Funktion nach Tests:"; cat /sys/class/watchdog/watchdog0/state; $BB ls /sys/class/net; /bin/alp iw dev wlan0 info | $BB grep -E "type|addr"
+cat /sys/class/power_supply/*/capacity 2>/dev/null | $BB head -2

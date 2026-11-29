@@ -1,0 +1,29 @@
+#!/bin/sh
+# Hörtest: interner PM8953-Codec HPHL/HPHR -> AW87318-PAs (GPIO134 links, GPIO6 rechts), Modus 1 (einfach High)
+BB=/bin/busybox
+msg() { echo "== $*"; for t in /dev/tty1; do echo "$*" > $t 2>/dev/null; done; }
+AM="/bin/alp amixer -c 0"
+for i in $(seq 1 30); do $BB grep -q lenovo /proc/asound/cards && break; $BB sleep 1; done
+cat /proc/asound/cards
+s() { $AM sset "$@" >/dev/null 2>&1 && echo "ok: $*" || echo "FEHLER: $*"; }
+s 'PRI_MI2S_RX Audio Mixer MultiMedia1' on
+s 'RX1 MIX1 INP1' RX1
+s 'RX2 MIX1 INP1' RX2
+s 'RDAC2 MUX' RX2
+s 'HPHL' Switch
+s 'HPHR' Switch
+s 'RX1 Digital' 78
+s 'RX2 Digital' 78
+for c in 'RX1 Digital' 'RX2 Digital' 'HPHL' 'HPHR' 'RDAC2 MUX' 'RX1 MIX1 INP1' 'RX2 MIX1 INP1'; do $AM sget "$c" | $BB grep -E "Simple|Item|Mono|Left|Right|Capab|Limits"; done
+CHIP=$(/bin/alp gpiodetect | $BB grep "(142 lines)" | $BB cut -d' ' -f1); echo "TLMM=$CHIP"
+/bin/alp gpioinfo -c $CHIP 6 134 2>&1
+play() { /bin/alp busybox timeout ${2:-8} speaker-test -D plughw:0,0 -c 2 -r 48000 -t sine -f 440 -l 1 $1 2>&1 | $BB tail -6; }
+msg "TON A: Verstaerker AUS (ggf. still)"; $BB sleep 2; play
+/bin/alp gpioset -c $CHIP 134=1 6=1 & GP=$!; $BB sleep 1
+/bin/alp gpioget -c $CHIP 6 134 2>&1
+msg "TON B: Verstaerker AN, erst links dann rechts"; $BB sleep 2; play
+msg "TON C: nur links"; $BB sleep 1; play "-s 1" 5
+msg "TON D: nur rechts"; $BB sleep 1; play "-s 2" 5
+$BB kill $GP 2>/dev/null; $BB pkill gpioset 2>/dev/null
+msg "TON ENDE"
+$BB dmesg | $BB grep -iE "q6|apr|wcd|asoc|afe|snd|audio" | $BB tail -25

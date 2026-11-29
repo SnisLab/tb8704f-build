@@ -1,0 +1,6 @@
+#!/bin/sh
+# Release boot: clear the test-boot restart cookie in IMEM, otherwise the
+# next warm reset makes the bootloader start TWRP (t126).
+grep -q tb_restart_cookie /proc/cmdline && exit 0
+/usr/local/lib/tb/busybox devmem 0x0860065c 32 0 2>/dev/null
+exit 0

@@ -1,0 +1,25 @@
+#!/bin/sh
+# TB-8704F soak: load (8 cores, 60 s) -> WLAN scan -> real s2idle with RTC alarm (<=60 s, rule 7)
+L=/var/log/tb-soak.log; RTC=/sys/class/rtc/rtc0
+log() { m="$(cut -d' ' -f1 /proc/uptime) $*"; echo "$m" >> $L; echo "SOAK $m" > /dev/kmsg; }
+log "start $(cat /etc/tb-sdroot)"
+n=0
+while :; do
+    n=$((n+1))
+    for i in 1 2 3 4 5 6 7 8; do timeout 60 sh -c 'while :; do :; done' & done
+    sleep 30; f=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq) f4=$(cat /sys/devices/system/cpu/cpu4/cpufreq/scaling_cur_freq)
+    t=$(cat /sys/class/thermal/thermal_zone*/temp | sort -n | tail -1); sleep 31
+    w=$(iw dev wlan0 scan 2>/dev/null | grep -c "^BSS")
+    log "R$n load tmax=$t f0=$f f4=$f4 bss=$w cap=$(cat /sys/class/power_supply/qcom-battery/capacity) mem=$(grep MemAvailable /proc/meminfo | tr -s ' ' | cut -d' ' -f2)"
+    [ -e /sys/power/pm_test ] && echo none > /sys/power/pm_test
+    echo 0 > $RTC/wakealarm; echo +30 > $RTC/wakealarm
+    a=$(cat $RTC/wakealarm); now=$(cat $RTC/since_epoch)
+    if [ -n "$a" ] && [ $((a - now)) -gt 0 ] && [ $((a - now)) -le 60 ]; then
+        s0=$(cat /sys/power/suspend_stats/success)
+        echo mem > /sys/power/state
+        log "R$n suspend ok=$(( $(cat /sys/power/suspend_stats/success) - s0 )) fail=$(cat /sys/power/suspend_stats/fail) wake=$(cat /sys/power/pm_wakeup_irq 2>/dev/null)"
+    else
+        log "R$n SKIP suspend: alarm=$a now=$now"
+    fi
+    sleep 20
+done

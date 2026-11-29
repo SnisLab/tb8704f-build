@@ -1,0 +1,34 @@
+#!/bin/sh
+# wlantest <ssid> <psk>  -- Zugangsdaten nur im RAM (tmpfs /alpine/tmp), werden nicht ausgegeben
+BB=/bin/busybox; T=/alpine/tmp
+/bin/alp /bin/busybox true
+for i in $(seq 1 30); do [ -e /sys/class/net/wlan0 ] && break; $BB sleep 1; done
+umask 077
+{ echo "ctrl_interface=/run/wpa"; echo "network={"; printf ' ssid="%s"\n psk="%s"\n key_mgmt=WPA-PSK\n' "$1" "$2"; echo "}"; } > $T/w.conf
+cat > $T/dhcp.sh <<'X'
+#!/bin/sh
+case "$1" in
+bound|renew)
+  /bin/busybox ifconfig $interface $ip netmask ${subnet:-255.255.255.0}
+  for r in $router; do /bin/busybox route add default gw $r dev $interface; break; done
+  : > /etc/resolv.conf; for d in $dns; do echo "nameserver $d" >> /etc/resolv.conf; done
+  echo "DHCP: ip=$ip router=$router dns=$dns";;
+esac
+X
+chmod 755 $T/dhcp.sh
+echo "--- Scan"; /bin/alp iw dev wlan0 scan 2>&1 | $BB grep -E "^BSS|freq:|signal:|SSID:" | $BB grep -B3 -A0 "Funk" ; /bin/alp iw dev wlan0 scan dump | $BB grep -c "SSID:"
+/bin/alp sh -c "wpa_supplicant -i wlan0 -D nl80211 -c /tmp/w.conf > /tmp/wpa.log 2>&1 &"
+for i in $(seq 1 40); do /bin/alp iw dev wlan0 link | $BB grep -q "^Connected" && break; $BB sleep 1; done
+rm -f $T/w.conf
+echo "verbunden nach ${i}s:"; /bin/alp iw dev wlan0 link
+/bin/alp busybox udhcpc -i wlan0 -s /tmp/dhcp.sh -n -q -t 10
+/bin/alp busybox ip addr show wlan0; /bin/alp busybox ip route
+GW=$(/bin/alp busybox ip route | $BB awk '/default/{print $3}')
+echo "--- ping Gateway $GW"; /bin/alp busybox ping -c 4 $GW
+echo "--- ping 1.1.1.1"; /bin/alp busybox ping -c 4 1.1.1.1
+echo "--- DNS"; /bin/alp busybox nslookup kernel.org
+echo "--- HTTP"; /bin/alp busybox wget -q -O - http://detectportal.firefox.com/success.txt
+echo; echo "--- 20 MB Download"; /bin/alp busybox time /bin/busybox wget -q -O /dev/null http://speedtest.tele2.net/10MB.zip 2>&1
+/bin/alp iw dev wlan0 station dump | $BB grep -E "signal|tx bitrate|rx bitrate"
+$BB grep -v -i "psk\|passphrase" $T/wpa.log | $BB tail -15
+$BB dmesg | $BB grep -iE "wcn36xx|wlan0" | $BB tail -10

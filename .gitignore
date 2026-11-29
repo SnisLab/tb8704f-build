@@ -1,0 +1,14 @@
+out/
+images/
+runs/
+DEVICE_LOST
+READER
+initramfs/rootfs/etc/tb.conf
+initramfs/rootfs/bin/
+initramfs/rootfs/usr/
+overlay/*.cpio
+overlay/*.tar.gz
+tools/wscan
+tools/btscan
+tools/vibe
+__pycache__/

@@ -1,0 +1,42 @@
+#!/bin/sh
+# TB-8704F fail-safe guard inside the SD rootfs (rules: docs/safety.md)
+# feeds the hardware watchdog (fd 3 inherited from the ramdisk init via switch_root);
+# at the deadline or on /run/tb-reboot: warm reset via PS_HOLD -> TWRP
+BB=/usr/local/lib/tb/busybox
+if [ "$1" = start ]; then
+    [ -c /dev/null ] || $BB mount -t devtmpfs devtmpfs /dev
+    [ -e /proc/uptime ] || $BB mount -t proc proc /proc
+    # only under a fail-safe test kernel; a release kernel boots this rootfs normally
+    $BB grep -q tb_restart_cookie /proc/cmdline || exit 0
+    $BB setsid /usr/local/sbin/tb-guard loop </dev/null >/dev/null 2>&1 &
+    exit 0
+fi
+. /etc/tb-guard.conf 2>/dev/null
+: "${END:=600}"; : "${TAG:=sdroot}"
+log() { echo "TBAUTO[$TAG] $*" > /dev/kmsg; }
+if $BB readlink /proc/self/fd/3 2>/dev/null | $BB grep -q "^/dev/watchdog"; then
+    log "GUARD using inherited watchdog fd"
+else
+    exec 3>/dev/watchdog0 && log "GUARD opened watchdog0" || log "GUARD cannot open watchdog"
+fi
+SDOG=0; [ "$($BB readlink /proc/self/fd/4 2>/dev/null)" != "" ] && SDOG=1
+log "GUARD started end=$END pid=$$ softdog=$SDOG"
+while :; do
+    now=$($BB cut -d. -f1 /proc/uptime)
+    [ "$now" -ge "$END" ] && { log "GUARD deadline reached"; break; }
+    [ -e /run/tb-reboot ] && { log "GUARD reboot requested by host"; break; }
+    printf x >&3
+    # test gadget g_serial is self-powered -> dwc3 sets ICL 0 after each enumeration; keep charging
+    for u in /sys/class/power_supply/*smbchg*; do
+        [ "$(cat $u/input_current_limit 2>/dev/null)" -lt 900000 ] 2>/dev/null && echo 900000 > $u/input_current_limit
+    done
+    [ $SDOG = 1 ] && printf x >&4
+    $BB sleep 5
+done
+$BB sync; $BB sleep 1
+$BB devmem 0x0860065c 32 0x77665502
+log "GUARD PSHOLD drop"
+$BB devmem 0x004ab000 32 0
+$BB sleep 3
+$BB reboot -f
+while :; do $BB sleep 10; done   # watchdog bites
