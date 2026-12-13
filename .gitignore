@@ -12,3 +12,4 @@ tools/wscan
 tools/btscan
 tools/vibe
 __pycache__/
+tools/memfd-ashmem-test
